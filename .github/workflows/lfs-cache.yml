@@ -1,12 +1,87 @@
 name: lfs-cache
 
+# LFS キャッシュを定期的に復元して期限切れ(7日間未アクセスで削除)を防ぐ。
+# キャッシュが無い/壊れている場合は作り直し、作り直せなければジョブを失敗させて issue で通知する。
+# キーとパスは test.yml が使う n-air-app/action-cached-lfs-checkout と同じ形式にしてキャッシュを共有する。
+
 on:
   schedule:
-    - cron: "0 0 1,7,13,20,26 * *"
+    # キャッシュの保持期限(7日)より十分短い間隔で実行する
+    - cron: "0 0 */3 * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write # 壊れたキャッシュの削除
+  issues: write # 失敗通知
+
+env:
+  CACHE_ISSUE_TITLE: "lfs-cache ワークフローが失敗しました"
+
 jobs:
-  test:
+  keepalive:
     runs-on: windows-2022
     steps:
-      - uses: n-air-app/action-cached-lfs-checkout@23b056ad8f953e903c669aeb3b26294890c864ad # hash-pinning対応版
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          lfs: false
+          persist-credentials: true
+
+      - name: Create LFS file list
+        shell: bash
+        run: git lfs ls-files --long | cut -d ' ' -f1 | sort > .lfs-assets-id
+
+      - name: Compute cache key
+        id: key
+        shell: bash
+        run: echo "key=lfs-${{ hashFiles('.lfs-assets-id') }}-v2" >> "$GITHUB_OUTPUT"
+
+      - name: Restore LFS cache
+        id: restore
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: .git/lfs
+          key: ${{ steps.key.outputs.key }}
+
+      # 復元に失敗した(未作成 or エントリはあるが実体が壊れている)場合は削除して作り直す
+      - name: Delete stale cache
+        if: steps.restore.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh cache delete "${{ steps.key.outputs.key }}" --repo "$GITHUB_REPOSITORY" || true
+
+      - name: Git LFS pull
+        if: steps.restore.outputs.cache-hit != 'true'
+        shell: bash
+        run: git lfs pull
+
+      - name: Save LFS cache
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: .git/lfs
+          key: ${{ steps.key.outputs.key }}
+
+      # 保存したキャッシュが実際に復元できることを確認する(hit と出るのに実体が無い状態の検出)
+      - name: Verify cache is restorable
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: .git/lfs
+          key: ${{ steps.key.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Notify failure by issue
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$CACHE_ISSUE_TITLE\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "再度失敗しました: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$CACHE_ISSUE_TITLE" --body "LFS キャッシュの延命/再作成に失敗しました: $RUN_URL"
+          fi
