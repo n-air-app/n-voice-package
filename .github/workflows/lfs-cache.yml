@@ -38,6 +38,7 @@ jobs:
 
       - name: Restore LFS cache
         id: restore
+        continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: .git/lfs
