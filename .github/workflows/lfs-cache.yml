@@ -39,7 +39,7 @@ jobs:
       - name: Restore LFS cache
         id: restore
         continue-on-error: true
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/lfs
           key: ${{ steps.key.outputs.key }}
@@ -67,7 +67,7 @@ jobs:
       # 保存したキャッシュが実際に復元できることを確認する(hit と出るのに実体が無い状態の検出)
       - name: Verify cache is restorable
         if: steps.restore.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/lfs
           key: ${{ steps.key.outputs.key }}
